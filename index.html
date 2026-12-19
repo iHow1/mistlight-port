@@ -12,7 +12,11 @@ main{position:absolute;overflow:hidden;left:50%;top:50%;transform:translate(-50%
 main canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #art,#pad canvas{image-rendering:pixelated}
 .mobile main{inset:0;transform:none}
+#deck{transform-origin:0 0}
 #pad{display:none}
+#tip{pointer-events:none;opacity:0;transition:opacity .28s;white-space:nowrap;color:#ffdb99;background:#21182bea;border:1px solid #eaba6c99;border-radius:12px;font:600 12px/22px "PingFang SC",sans-serif;padding:0 10px;box-shadow:0 2px 6px #080a2366}
+#tip:before{content:"";position:absolute;right:14px;top:-4px;width:6px;height:6px;transform:rotate(45deg);background:#21182b;border:solid #eaba6c99;border-width:1px 0 0 1px}
+#tip.show{opacity:1}
 .mobile #pad{display:block}
 #pad>*{position:absolute}
 button{appearance:none;border:0;color:#fff9db;background:none;outline:none;font:600 11px "PingFang SC","Microsoft YaHei",sans-serif;padding:0}
@@ -29,10 +33,11 @@ button.active .glyph{transform:scale(.88);filter:brightness(1.45)}
 #stick:before{background:#11204158;inset:2%;-webkit-backdrop-filter:blur(1px);backdrop-filter:blur(1px)}
 #stick #nub{inset:29%;width:42%;height:42%;border-radius:50%;background:linear-gradient(#cde9ff9e,#42638db0);box-shadow:0 3px 9px #09112494}
 #stick.active #nub{background:linear-gradient(#fcf8d7d9,#669ccbcd)}
-#pad.idle .action,#pad.idle #stick,#pad.idle .util:not(#pause){visibility:hidden}
+#pad.idle .action,#pad.idle #stick,#pad.idle .util:not(#pause):not(#rotate){visibility:hidden}
 </style></head><body><div id="insets"></div><div id="deck"><main><canvas id="art" width="512" height="288"></canvas><canvas id="hud" aria-label="雾灯港，WASD 或方向键移动，J 连斩，空格闪避，K L I 技能，H 说明"></canvas></main>
 <div id="pad"><div id="stick" aria-label="移动"><canvas id="nub" width="32" height="32"></canvas></div>
-<button class="util" id="pause" aria-label="暂停"></button><button class="util" id="help" aria-label="帮助"></button><button class="util" id="mute" aria-label="静音"></button></div></div>
+<button class="util" id="pause" aria-label="暂停"></button><button class="util" id="help" aria-label="帮助"></button><button class="util" id="mute" aria-label="静音"></button>
+<button class="util" id="rotate" aria-label="一键横屏" hidden></button><div id="tip" aria-hidden="true">横屏视野更大</div></div></div>
 <script>
 'use strict';
 // 雾灯港 | Original pixel artwork, animation and synthesizer. No external resources.
@@ -888,10 +893,10 @@ on(base,()=>{
  for(let i=0;i<8;i++){let a=i*pi/4;local(37+cos(a)*30,37+sin(a)*30,()=>{c.rotate(a);if(i%2===0){poly('#fff4cbd1',4,0,-2,-4,-1,0,-2,5)}else rect(0,0,2,2,'#fff9d8b0')})}
 });
 on(nub,()=>{bezel(15,15,15,'#e4f3ff');ring(15,15,8,8,'#d3e4ff70');star(15,15,'#fff6d9',2)});
-const toolsUI=['pause','mute','help'].map(id=>{const b=el(id);b.append(layer(28,28));return b});
+const toolsUI=['pause','mute','help','rotate'].map(id=>{const b=el(id);b.append(layer(28,28));return b});
 let chromeState='';
 function paintTools(){
- let key=[mute,paused,state].join();
+ let key=[mute,paused,state,portrait].join();
  if(key===chromeState)return;chromeState=key;
  for(let [i,b] of toolsUI.entries())on(b.firstChild,()=>{
   c.clearRect(0,0,28,28);ring(13,13,13,13,'#efdca182');
@@ -903,6 +908,11 @@ function paintTools(){
    rect(6,11,4,6,white);poly(white,9,11,14,7,14,21,9,16);
    if(mute){line(16,11,20,15,warm,2);line(16,15,20,11,warm,2)}
    else for(let r of [4,7])ring(12,13,r,r,white,-.7,.7,2)
+  }else if(i===3){
+   c.save();c.translate(14,14);if(!portrait)c.rotate(-pi/2);
+   c.strokeStyle=white;c.lineWidth=1.7;c.strokeRect(-7,0,14,8);rect(4,3,1,2,white);
+   c.strokeStyle=warm;c.beginPath();c.moveTo(-6,-2);c.quadraticCurveTo(-4,-9,4,-6);c.stroke();
+   poly(warm,4,-9,7,-4,1,-4);c.restore()
   }else{rect(10,7,7,2,white);rect(8,9,3,3,white);rect(16,9,3,4,white);rect(13,13,4,2,white);rect(12,14,3,3,white);rect(12,19,3,2,warm)}
  });
  el('mute').setAttribute('aria-label',mute?'开启声音':'静音');
@@ -914,14 +924,65 @@ function circle(b,x,y,d){
  b.style.setProperty('--font',min(14,max(10,R(d*.2)))+'px');
  b.cx=x;b.cy=y;b.radius=d/2
 }
+const rotateBtn=el('rotate'),tip=el('tip'),root=document.documentElement;
+let turn=0,preferred='',generation=0,ownFull=false,hinted=false;
+const full=()=>document.fullscreenElement||document.webkitFullscreenElement;
+function dismissTip(){hinted=true;tip.classList.remove('show')}
+addEventListener('pointerdown',dismissTip,{once:true,capture:true});
+async function leaveFull(){
+ if(!ownFull||full()!==root)return;
+ ownFull=false;
+ try{await (document.exitFullscreen||document.webkitExitFullscreen).call(document)}catch{}
+}
+function releaseLock(){try{window.screen.orientation?.unlock()}catch{}}
+async function toggleView(){
+ const seq=++generation;
+ dismissTip();clearInput();
+ if(!portrait){
+  preferred='portrait';releaseLock();resize();leaveFull();return
+ }
+ if(turn===-1){preferred='';resize();return}
+ preferred='landscape';
+ // Start in the tap handler. While native APIs settle, follow the actual viewport.
+ const request=root.requestFullscreen||root.webkitRequestFullscreen;
+ let pending;
+ if(request&&!full()){
+  ownFull=true;
+  try{pending=request.call(root)}catch{ownFull=false}
+ }
+ resize();
+ try{await pending}catch{ownFull=false}
+ if(seq!==generation){if(!preferred||preferred==='portrait')leaveFull();return}
+ try{
+  await window.screen.orientation.lock('landscape');
+  if(preferred!=='landscape')releaseLock()
+ }catch{}
+ resize()
+}
+rotateBtn.addEventListener('click',toggleView);
+// A second finger while steering may not generate a compatibility click.
+rotateBtn.addEventListener('pointerup',e=>{if(!e.isPrimary)toggleView()});
+for(const name of ['fullscreenchange','webkitfullscreenchange'])document.addEventListener(name,()=>{
+ if(ownFull&&!full()){
+  ownFull=false;generation++;preferred='';releaseLock();clearInput()
+ }
+ resize()
+});
 function resize(){
  const vv=window.visualViewport,wasTouch=touch;
  touch=needsPad();
- document.body.style.height=(vv?.height||innerHeight)+'px';document.body.style.width=(vv?.width||innerWidth)+'px';
+ const pw=vv?.width||innerWidth,ph=vv?.height||innerHeight;
+ const show=touch&&(touchSeen||matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0&&max(pw,ph)<=1100);
+ if(preferred==='portrait'&&ph>pw)preferred='';
+ turn=preferred==='landscape'&&ph>pw?1:preferred==='portrait'&&pw>ph?-1:0;
+ document.body.style.height=ph+'px';document.body.style.width=pw+'px';
  document.body.classList.toggle('mobile',touch);
+ Object.assign(deck.style,{width:(turn?ph:pw)+'px',height:(turn?pw:ph)+'px',
+  transform:turn===1?'translateX('+pw+'px) rotate(90deg)':turn===-1?'translateY('+ph+'px) rotate(-90deg)':'none'});
  const w=deck.clientWidth,h=deck.clientHeight,vertical=w<h,cs=getComputedStyle(el('insets'));
- const [l,t,r,b]=['Left','Top','Right','Bottom'].map(k=>parseFloat(cs['padding'+k])||0);
- let key=[w,h,l,t,r,b,touch,devicePixelRatio].join();
+ const safe=['Left','Top','Right','Bottom'].map(k=>parseFloat(cs['padding'+k])||0);
+ const [l,t,r,b]=safe.map((_,i)=>safe[(i+4+turn)%4]);
+ let key=[w,h,l,t,r,b,touch,show,turn,devicePixelRatio].join();
  if(key===layoutKey)return;
  hud.setAttribute('aria-label',touch?'雾灯港，拖动摇杆移动，按住连斩，点按圆键使用技能':desktopLabel);
  if(layoutKey&&(wasTouch||touch)){
@@ -953,8 +1014,15 @@ function resize(){
  const joyD=min(2.12*d,aw*.29);
  circle(lever,l+1.53*d,h-b-(vertical?1.74:1.49)*d,joyD);
  const large=aw>731,small=aw<532&&vertical,toolD=aw<360?38:42;
- const mx=large?l+188:w-r-116,my=t+(large?26:clamp(ah-3.82*d-23,61,69));
+ const mx=large?l+184:w-r-25-(show?3:2)*(toolD+2),my=t+(large?26:clamp(ah-3.82*d-23,64,69));
  toolsUI.forEach((btn,i)=>circle(btn,mx+i*(toolD+2),my,toolD));
+ rotateBtn.hidden=!show;
+ rotateBtn.setAttribute('aria-label',vertical?'一键横屏':'恢复竖屏');
+ tip.hidden=!show||!vertical||level!==0;
+ if(!tip.hidden){
+  tip.style.left=(rotateBtn.cx+17-tip.offsetWidth)+'px';tip.style.top=(my+23)+'px';
+  if(!hinted){hinted=true;tip.classList.add('show');setTimeout(dismissTip,3500)}
+ }
  layout={w,h,l,t,r,b,aw,ah,scale,large,small,d};extendWorld()
 }
 function track(){
@@ -1011,7 +1079,7 @@ function mobileStatus(){
  syncPad();ui.clearRect(0,0,w,h);c=ui;
  const mx=l+aw/2,my=t+ah/2,edge=w-r-12,x=l+13,y=t+13;
  const hpW=min(144,aw*(small?.4:.28)),sz=aw<356?11:12;
- const bx=large?mx+44:small?mx:mx+10,by=t+(small?112:23),bw=min(218,aw*(large?.275:small?.62:.29));
+ const bx=large?max(mx+44,l+462):small?mx:mx+10,by=t+(small?112:23),bw=min(218,aw*(large?.275:small?.62:.29));
  for(let q of words){
   ui.globalAlpha=min(1,q.t*4);text(q.str,(q.x-R(cam.x))*s,(q.y-R(cam.y))*s,clamp(10*s,12,22),q.col,'center',800);ui.globalAlpha=1
  }
@@ -1037,7 +1105,6 @@ function mobileStatus(){
   text(banner,bx,by+(level===2?33:4),small?12:13,white);ui.globalAlpha=1
  }else if(portrait&&level===0){
   text('左手移动   ·   右手按住连斩',mx,t+min(ah*.66,ah-4.26*layout.d-30),12,white);
-  text('横屏可看得更远',mx,t+min(ah*.66,ah-4.26*layout.d-30)+22,11,warm)
  }
  if(level){
   for(let e of enemies){
@@ -1082,12 +1149,15 @@ addEventListener('orientationchange',()=>{suspend();requestAnimationFrame(resize
 window.visualViewport?.addEventListener('resize',resize);
 function steer(e){
  if(stick?.id!==e.pointerId)return;
- let u=e.clientX-stick.ox,v=e.clientY-stick.oy,d=max(stick.radius,hypot(u,v));
+ // DOM hit testing already follows the CSS transform. Invert just the stick vector.
+ const dx=e.clientX-stick.ox,dy=e.clientY-stick.oy;
+ let u=turn?turn*dy:dx,v=turn?-turn*dx:dy,d=max(stick.radius,hypot(u,v));
  stick.x=u/d;stick.y=v/d
 }
 deck.onpointerdown=e=>{
+ if(e.target===rotateBtn){unlock();return}
  e.preventDefault();unlock();
- if(e.pointerType==='touch'){touchSeen=true;if(!touch)resize()}
+ if(e.pointerType==='touch'){touchSeen=true;if(!touch||rotateBtn.hidden)resize()}
  let id=e.target.closest('button')?.id;
  if(state!=='play'){if(!touch||e.target===hud||id==='pause')start();return}
  if(id==='mute')return sound();
