@@ -887,7 +887,7 @@ const actions=labels.map((name,i)=>{
  on(img,()=>{c.translate(24,19);c.scale(i?1.16:1.35,i?1.16:1.35);if(!i){ring(-1,-1,10,9,'#ffbd6677',.04,1.65,2);star(7,-6,white,2)}icon(i,0,0)});img.className='glyph';
  b.innerHTML='<span>'+name+'</span><b></b>';b.prepend(rim,img,timer);b.timer=timer;pad.append(b);return b
 });
-const base=layer(76,76);lever.prepend(base);
+const base=layer(75,75);lever.prepend(base);
 on(base,()=>{
  ring(37,37,36,36,'#deedff96');ring(37,37,34,34,'#0e1b3766');ring(37,37,23,23,'#cedfff55');
  for(let i=0;i<8;i++){let a=i*pi/4;local(37+cos(a)*30,37+sin(a)*30,()=>{c.rotate(a);if(i%2===0){poly('#fff4cbd1',4,0,-2,-4,-1,0,-2,5)}else rect(0,0,2,2,'#fff9d8b0')})}
@@ -969,25 +969,26 @@ for(const name of ['fullscreenchange','webkitfullscreenchange'])document.addEven
  resize()
 });
 function resize(){
- const vv=window.visualViewport,wasTouch=touch;
+ const vv=window.visualViewport,wasTouch=touch,wasTurn=turn;
  touch=needsPad();
  const pw=vv?.width||innerWidth,ph=vv?.height||innerHeight;
  const show=touch&&(touchSeen||matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0&&max(pw,ph)<=1100);
  if(preferred==='portrait'&&ph>pw)preferred='';
  turn=preferred==='landscape'&&ph>pw?1:preferred==='portrait'&&pw>ph?-1:0;
- document.body.style.height=ph+'px';document.body.style.width=pw+'px';
+ // Fixed body follows the visual viewport in layout coordinates, before rotation.
+ Object.assign(document.body.style,{left:(vv?.offsetLeft||0)+'px',top:(vv?.offsetTop||0)+'px',width:pw+'px',height:ph+'px'});
  document.body.classList.toggle('mobile',touch);
  Object.assign(deck.style,{width:(turn?ph:pw)+'px',height:(turn?pw:ph)+'px',
   transform:turn===1?'translateX('+pw+'px) rotate(90deg)':turn===-1?'translateY('+ph+'px) rotate(-90deg)':'none'});
- const w=deck.clientWidth,h=deck.clientHeight,vertical=w<h,cs=getComputedStyle(el('insets'));
+ const w=turn?ph:pw,h=turn?pw:ph,vertical=w<h,cs=getComputedStyle(el('insets'));
  const safe=['Left','Top','Right','Bottom'].map(k=>parseFloat(cs['padding'+k])||0);
  const [l,t,r,b]=safe.map((_,i)=>safe[(i+4+turn)%4]);
  let key=[w,h,l,t,r,b,touch,show,turn,devicePixelRatio].join();
- if(key===layoutKey)return;
+ if(key===layoutKey){if(stick)projectStick();return}
  hud.setAttribute('aria-label',touch?'雾灯港，拖动摇杆移动，按住连斩，点按圆键使用技能':desktopLabel);
  if(layoutKey&&(wasTouch||touch)){
-  clearInput();
-  if(vertical!==portrait&&level&&state==='play'&&!paused&&!ending)pause()
+  if(vertical!==portrait)suspend();
+  else if(wasTouch!==touch||wasTurn!==turn)clearInput()
  }
  layoutKey=key;portrait=vertical;focusLevel=-1;
  if(!touch){
@@ -1013,6 +1014,7 @@ function resize(){
  }
  const joyD=min(2.12*d,aw*.29);
  circle(lever,l+1.53*d,h-b-(vertical?1.74:1.49)*d,joyD);
+ if(stick)projectStick();
  const large=aw>731,small=aw<532&&vertical,toolD=aw<360?38:42;
  const mx=large?l+184:w-r-25-(show?3:2)*(toolD+2),my=t+(large?26:clamp(ah-3.82*d-23,64,69));
  toolsUI.forEach((btn,i)=>circle(btn,mx+i*(toolD+2),my,toolD));
@@ -1145,13 +1147,20 @@ addEventListener('keyup',e=>keys.delete(e.code));
 function suspend(){clearInput();if(level&&state==='play'&&!paused&&!ending)pause()}
 addEventListener('blur',suspend);addEventListener('pagehide',suspend);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend()});
-addEventListener('orientationchange',()=>{suspend();requestAnimationFrame(resize)});
-window.visualViewport?.addEventListener('resize',resize);
+addEventListener('orientationchange',()=>{resize();requestAnimationFrame(resize)});
+for(const name of ['resize','scroll'])window.visualViewport?.addEventListener(name,resize);
 function steer(e){
  if(stick?.id!==e.pointerId)return;
- // DOM hit testing already follows the CSS transform. Invert just the stick vector.
- const dx=e.clientX-stick.ox,dy=e.clientY-stick.oy;
- let u=turn?turn*dy:dx,v=turn?-turn*dx:dy,d=max(stick.radius,hypot(u,v));
+ stick.clientX=e.clientX;stick.clientY=e.clientY;projectStick()
+}
+function projectStick(){
+ // Buttons use native DOM hits. Only the live stick vector needs inverse rotation.
+ const b=lever.getBoundingClientRect();
+ const dx=stick.clientX-b.left-b.width/2,dy=stick.clientY-b.top-b.height/2;
+ let u=turn?turn*dy:dx,v=turn?-turn*dx:dy;
+ // Some browsers quantize pointer coordinates to whole CSS pixels.
+ if(abs(u)<1)u=0;if(abs(v)<1)v=0;
+ const d=max(b.width*.28,hypot(u,v),1);
  stick.x=u/d;stick.y=v/d
 }
 deck.onpointerdown=e=>{
@@ -1170,8 +1179,7 @@ deck.onpointerdown=e=>{
  }
  if(buttons.includes(id)){pointers.set(e.pointerId,id);pressed.add(id)}
  else if(touch&&!stick&&lever.contains(e.target)){
-  const b=lever.getBoundingClientRect();
-  stick={id:e.pointerId,ox:b.left+b.width/2,oy:b.top+b.height/2,radius:b.width*.28,x:0,y:0};steer(e)
+  stick={id:e.pointerId};steer(e)
  }else return;
  if(deck.hasPointerCapture(e.pointerId)||e.isTrusted)try{deck.setPointerCapture(e.pointerId)}catch{}
 };
